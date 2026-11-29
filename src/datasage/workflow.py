@@ -4,11 +4,13 @@ from __future__ import annotations
 import operator
 from typing import Annotated, Any, TypedDict
 
+import pandas as pd
 from langgraph.graph import END, START, StateGraph
 
 from datasage.adaptive_investigation import plan_followups, run_followups
 from datasage.anomaly import anomaly_findings
 from datasage.distribution import distribution_findings
+from datasage.exploration import describe_dataset
 from datasage.ingestion import load_dataset
 from datasage.missingness import missingness_findings
 from datasage.ml_risk import ml_risk_findings
@@ -20,6 +22,7 @@ from datasage.validation import validate_findings
 
 class InvestigationState(TypedDict, total=False):
     dataset_path: str
+    ingestion_limits: dict[str, int]
     dataset_metadata: dict[str, Any]
     target_column: str | None
     prediction_context: str | None
@@ -31,6 +34,7 @@ class InvestigationState(TypedDict, total=False):
     follow_up_results: list[dict[str, Any]]
     completed_agents: Annotated[list[str], operator.add]
     profiling_result: dict[str, Any]
+    exploratory_analysis: dict[str, Any]
     findings: Annotated[list[dict[str, Any]], operator.add]
     validation_results: list[dict[str, Any]]
     agent_errors: list[str]
@@ -38,9 +42,21 @@ class InvestigationState(TypedDict, total=False):
     status: str
 
 
-def ingest(state: InvestigationState) -> InvestigationState:
-    _, metadata = load_dataset(state["dataset_path"])
-    return {"dataset_metadata": metadata.model_dump(by_alias=True), "status": "ingested"}
+class _SnapshotState(InvestigationState):
+    # Internal channel. Agents share this frame for read-only analysis.
+    dataset_frame: pd.DataFrame
+
+
+def ingest(state: InvestigationState) -> _SnapshotState:
+    frame, metadata = load_dataset(state["dataset_path"], **state.get("ingestion_limits", {}))
+    target = state.get("target_column")
+    if target is not None and target not in frame.columns:
+        raise ValueError("Target column absent")
+    return {
+        "dataset_frame": frame,
+        "dataset_metadata": metadata.model_dump(by_alias=True),
+        "status": "ingested",
+    }
 
 
 def plan(state: InvestigationState) -> InvestigationState:
@@ -51,18 +67,19 @@ def plan(state: InvestigationState) -> InvestigationState:
     return {"investigation_plan": tasks, "status": "planned"}
 
 
-def profile(state: InvestigationState) -> InvestigationState:
-    frame, _ = load_dataset(state["dataset_path"])
+def profile(state: _SnapshotState) -> InvestigationState:
+    frame = state["dataset_frame"]
     summary = profile_dataset(frame)
     findings = [item.model_dump(mode="json") for item in profile_findings(summary)]
     return {
         "profiling_result": summary, "findings": findings,
+        "exploratory_analysis": describe_dataset(frame, summary),
         "completed_agents": ["profiling"],
     }
 
 
-def missingness(state: InvestigationState) -> InvestigationState:
-    frame, _ = load_dataset(state["dataset_path"])
+def missingness(state: _SnapshotState) -> InvestigationState:
+    frame = state["dataset_frame"]
     new_findings = [f.model_dump(mode="json") for f in missingness_findings(frame)]
     return {
         "findings": new_findings,
@@ -70,8 +87,8 @@ def missingness(state: InvestigationState) -> InvestigationState:
     }
 
 
-def anomaly(state: InvestigationState) -> InvestigationState:
-    frame, _ = load_dataset(state["dataset_path"])
+def anomaly(state: _SnapshotState) -> InvestigationState:
+    frame = state["dataset_frame"]
     new_findings = [f.model_dump(mode="json") for f in anomaly_findings(frame)]
     return {
         "findings": new_findings,
@@ -79,8 +96,8 @@ def anomaly(state: InvestigationState) -> InvestigationState:
     }
 
 
-def distribution(state: InvestigationState) -> InvestigationState:
-    frame, _ = load_dataset(state["dataset_path"])
+def distribution(state: _SnapshotState) -> InvestigationState:
+    frame = state["dataset_frame"]
     findings = [f.model_dump(mode="json") for f in distribution_findings(frame, state.get("target_column"))]
     return {
         "findings": findings,
@@ -88,8 +105,8 @@ def distribution(state: InvestigationState) -> InvestigationState:
     }
 
 
-def ml_risk(state: InvestigationState) -> InvestigationState:
-    frame, _ = load_dataset(state["dataset_path"])
+def ml_risk(state: _SnapshotState) -> InvestigationState:
+    frame = state["dataset_frame"]
     findings = [f.model_dump(mode="json") for f in ml_risk_findings(
         frame, state["target_column"], state.get("prediction_context"))]
     return {
@@ -98,9 +115,9 @@ def ml_risk(state: InvestigationState) -> InvestigationState:
     }
 
 
-def select_followups(state: InvestigationState) -> InvestigationState:
+def select_followups(state: _SnapshotState) -> InvestigationState:
     """Second-stage supervisor selects optional tests from *actual* observations."""
-    frame, _ = load_dataset(state["dataset_path"])
+    frame = state["dataset_frame"]
     plan = plan_followups(
         frame, state.get("findings", []), state.get("target_column"),
         state.get("prediction_context"), mode=state.get("investigation_mode", "rules")
@@ -112,12 +129,12 @@ def select_followups(state: InvestigationState) -> InvestigationState:
     }
 
 
-def execute_followups(state: InvestigationState) -> InvestigationState:
+def execute_followups(state: _SnapshotState) -> InvestigationState:
     """Execute only the supervisor-approved evidence checks."""
     selected = state.get("follow_up_plan", [])
     if not selected:
         return {"follow_up_results": []}
-    frame, _ = load_dataset(state["dataset_path"])
+    frame = state["dataset_frame"]
     return {"follow_up_results": run_followups(
         frame, state.get("findings", []), state.get("prediction_context"), selected
     )}
@@ -132,8 +149,8 @@ def route_risk(state: InvestigationState) -> str:
     return "ml_risk" if state.get("target_column") is not None else "follow_up_supervisor"
 
 
-def validate(state: InvestigationState) -> InvestigationState:
-    frame, _ = load_dataset(state["dataset_path"])
+def validate(state: _SnapshotState) -> InvestigationState:
+    frame = state["dataset_frame"]
     findings = [Finding.model_validate(f) for f in state.get("findings", [])]
     return {
         "validation_results": validate_findings(frame, findings),
@@ -146,6 +163,7 @@ def report(state: InvestigationState) -> InvestigationState:
     findings = [Finding.model_validate(f) for f in state.get("findings", [])]
     output = reconcile(findings, state.get("validation_results", []),
                        state.get("dataset_metadata"))
+    output["exploratory_analysis"] = state.get("exploratory_analysis", {})
     output["follow_up_investigations"] = state.get("follow_up_results", [])
     output["follow_up_plan"] = state.get("follow_up_plan", [])
     output["follow_up_planner"] = {

@@ -20,14 +20,14 @@ def test_public_demo_rejects_excel_even_if_valid(monkeypatch):
 
 def test_public_demo_rejects_large_payload(monkeypatch):
     monkeypatch.setattr(dashboard, "PUBLIC_DEMO", True)
-    with pytest.raises(ValueError, match="2 MiB"):
+    with pytest.raises(ValueError, match="10 MiB"):
         dashboard.analyze_upload(b"a" * (dashboard.PUBLIC_LIMIT_BYTES + 1), "file.csv")
 
 
 def test_public_demo_rejects_rows_over_limit(monkeypatch):
     monkeypatch.setattr(dashboard, "PUBLIC_DEMO", True)
     raw = pd.DataFrame({"value": [1] * (dashboard.PUBLIC_MAX_ROWS + 1)}).to_csv(index=False).encode()
-    with pytest.raises(ValueError, match="20,000 rows"):
+    with pytest.raises(ValueError, match="100,000 rows"):
         dashboard.analyze_upload(raw, "oversize.csv")
 
 
@@ -36,3 +36,14 @@ def test_public_demo_rejects_columns_over_limit(monkeypatch):
     raw = pd.DataFrame({f"col{i}": [i] for i in range(dashboard.PUBLIC_MAX_COLUMNS + 1)}).to_csv(index=False).encode()
     with pytest.raises(ValueError, match="100 columns"):
         dashboard.analyze_upload(raw, "wide.csv")
+
+
+
+def test_public_demo_accepts_csv_larger_than_old_cap(monkeypatch):
+    monkeypatch.setattr(dashboard, "PUBLIC_DEMO", True)
+    padding = "x" * 88
+    raw = ("value,notes\n" + "".join(f"{i},{padding}{i}\n" for i in range(25_000))).encode()
+    assert 2 * 1024 * 1024 < len(raw) < dashboard.PUBLIC_LIMIT_BYTES
+    report = dashboard.analyze_upload(raw, "larger.csv")
+    assert report["dataset_metadata"]["rows"] == 25_000
+    assert len(report["exploratory_analysis"]["columns"]) == 2
