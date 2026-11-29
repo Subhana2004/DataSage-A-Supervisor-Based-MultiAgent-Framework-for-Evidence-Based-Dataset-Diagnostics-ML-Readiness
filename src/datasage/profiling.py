@@ -32,15 +32,16 @@ def profile_dataset(frame: pd.DataFrame) -> dict[str, Any]:
     for col in frame.columns:
         series = frame[col]
         non_null = int(series.notna().sum())
+        unique = int(series.nunique(dropna=True))
         columns.append({
             "name": str(col),
             "dtype": str(series.dtype),
             "non_null_count": non_null,
-            "null_count": int(series.isna().sum()),
+            "null_count": len(series) - non_null,
             "null_percentage": round(100 * (len(series) - non_null) / len(series), 2)
             if len(series) else None,
-            "unique_non_null": int(series.nunique(dropna=True)),
-            "is_constant_non_null": bool(non_null > 0 and series.nunique(dropna=True) == 1),
+            "unique_non_null": unique,
+            "is_constant_non_null": unique == 1,
         })
 
     duplicates = int(frame.duplicated().sum()) if len(frame.columns) else 0

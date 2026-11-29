@@ -10,6 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from datasage.adaptive_investigation import plan_followups, run_followups
 from datasage.anomaly import anomaly_findings
 from datasage.distribution import distribution_findings
+from datasage.exploration import describe_dataset
 from datasage.ingestion import load_dataset
 from datasage.missingness import missingness_findings
 from datasage.ml_risk import ml_risk_findings
@@ -21,6 +22,7 @@ from datasage.validation import validate_findings
 
 class InvestigationState(TypedDict, total=False):
     dataset_path: str
+    ingestion_limits: dict[str, int]
     dataset_metadata: dict[str, Any]
     target_column: str | None
     prediction_context: str | None
@@ -32,6 +34,7 @@ class InvestigationState(TypedDict, total=False):
     follow_up_results: list[dict[str, Any]]
     completed_agents: Annotated[list[str], operator.add]
     profiling_result: dict[str, Any]
+    exploratory_analysis: dict[str, Any]
     findings: Annotated[list[dict[str, Any]], operator.add]
     validation_results: list[dict[str, Any]]
     agent_errors: list[str]
@@ -45,7 +48,10 @@ class _SnapshotState(InvestigationState):
 
 
 def ingest(state: InvestigationState) -> _SnapshotState:
-    frame, metadata = load_dataset(state["dataset_path"])
+    frame, metadata = load_dataset(state["dataset_path"], **state.get("ingestion_limits", {}))
+    target = state.get("target_column")
+    if target is not None and target not in frame.columns:
+        raise ValueError("Target column absent")
     return {
         "dataset_frame": frame,
         "dataset_metadata": metadata.model_dump(by_alias=True),
@@ -67,6 +73,7 @@ def profile(state: _SnapshotState) -> InvestigationState:
     findings = [item.model_dump(mode="json") for item in profile_findings(summary)]
     return {
         "profiling_result": summary, "findings": findings,
+        "exploratory_analysis": describe_dataset(frame, summary),
         "completed_agents": ["profiling"],
     }
 
@@ -156,6 +163,7 @@ def report(state: InvestigationState) -> InvestigationState:
     findings = [Finding.model_validate(f) for f in state.get("findings", [])]
     output = reconcile(findings, state.get("validation_results", []),
                        state.get("dataset_metadata"))
+    output["exploratory_analysis"] = state.get("exploratory_analysis", {})
     output["follow_up_investigations"] = state.get("follow_up_results", [])
     output["follow_up_plan"] = state.get("follow_up_plan", [])
     output["follow_up_planner"] = {

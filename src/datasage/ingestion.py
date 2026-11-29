@@ -15,7 +15,9 @@ MAX_ROWS = 1_000_000
 MAX_COLUMNS = 2_000
 
 
-def load_dataset(path: str | Path) -> tuple[pd.DataFrame, DatasetMetadata]:
+def load_dataset(
+    path: str | Path, *, max_rows: int = MAX_ROWS, max_columns: int = MAX_COLUMNS,
+) -> tuple[pd.DataFrame, DatasetMetadata]:
     source = Path(path)
     if not source.is_file():
         raise ValueError("Dataset file not found")
@@ -33,13 +35,13 @@ def load_dataset(path: str | Path) -> tuple[pd.DataFrame, DatasetMetadata]:
     suffix = source.suffix.lower()
     with BytesIO(snapshot) as data:
         if suffix == ".csv":
-            frame = pd.read_csv(data, nrows=MAX_ROWS + 1)
+            frame = pd.read_csv(data, nrows=max_rows + 1)
         elif suffix == ".xlsx":
-            frame = pd.read_excel(data, nrows=MAX_ROWS + 1)
+            frame = pd.read_excel(data, nrows=max_rows + 1)
         else:
             frame = pd.read_parquet(data)
-    if len(frame) > MAX_ROWS or len(frame.columns) > MAX_COLUMNS:
-        raise ValueError("Dataset exceeds row or column limits")
+    if len(frame) > max_rows or len(frame.columns) > max_columns:
+        raise ValueError(f"Dataset exceeds the limit of {max_rows:,} rows and {max_columns:,} columns")
 
     metadata = DatasetMetadata(
         rows=len(frame),

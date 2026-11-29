@@ -17,6 +17,7 @@ def missingness_findings(frame: pd.DataFrame) -> list[Finding]:
         return []
     findings: list[Finding] = []
     candidates: list[tuple[str, str, float, int, list[list[int]]]] = []
+    category_counts: dict = {}
     for index, name in enumerate(frame.columns, start=1):
         mask = frame[name].isna()
         count = int(mask.sum())
@@ -40,7 +41,9 @@ def missingness_findings(frame: pd.DataFrame) -> list[Finding]:
                 continue
             series = frame[other]
             # Conservative: avoid treating continuous/identifier features as categories.
-            if series.nunique(dropna=True) < 2 or series.nunique(dropna=True) > 10:
+            if other not in category_counts:
+                category_counts[other] = series.nunique(dropna=True)
+            if not 2 <= category_counts[other] <= 10:
                 continue
             observed = series.notna()
             if observed.sum() < 20:
