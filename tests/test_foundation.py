@@ -1,21 +1,29 @@
+from hashlib import sha256
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from pydantic import ValidationError
 
+from datasage import workflow
 from datasage.ingestion import load_dataset
 from datasage.models import Evidence, Finding
 from datasage.workflow import build_workflow
 
 
-def test_csv_ingestion_and_fingerprint(tmp_path: Path):
-    path = tmp_path / "sample.csv"
-    pd.DataFrame({"feature": [1, 2], "target": [0, 1]}).to_csv(path, index=False)
+@pytest.mark.parametrize("extension, writer", [
+    ("csv", "to_csv"),
+    ("xlsx", "to_excel"),
+    ("parquet", "to_parquet"),
+])
+def test_ingestion_fingerprint_matches_source_bytes(tmp_path: Path, extension, writer):
+    path = tmp_path / f"sample.{extension}"
+    expected = pd.DataFrame({"feature": [1, 2], "target": [0, 1]})
+    getattr(expected, writer)(path, index=False)
     frame, metadata = load_dataset(path)
-    assert frame.shape == (2, 2)
+    pd.testing.assert_frame_equal(frame, expected)
     assert metadata.schema_ == {"feature": "int64", "target": "int64"}
-    assert len(metadata.fingerprint) == 64
+    assert metadata.fingerprint == sha256(path.read_bytes()).hexdigest()
 
 
 def test_unsupported_type_rejected(tmp_path: Path):
@@ -52,3 +60,27 @@ def test_supervisor_executes_profiling_and_validation(tmp_path: Path):
     assert result["dataset_metadata"]["rows"] == 1
     assert result["profiling_result"]["rows"] == 1
     assert "ml_risk" in result["completed_agents"]
+
+
+def test_workflow_shares_one_snapshot_across_diagnostics(tmp_path: Path, monkeypatch):
+    path = tmp_path / "changing.csv"
+    original = b"feature,target\n1,0\n2,1\n"
+    path.write_bytes(original)
+    loads = 0
+
+    def replace_source_after_load(source):
+        nonlocal loads
+        loads += 1
+        dataset = load_dataset(source)
+        path.write_bytes(b"unrelated\n99\n")
+        return dataset
+
+    monkeypatch.setattr(workflow, "load_dataset", replace_source_after_load)
+    result = build_workflow().invoke({"dataset_path": str(path), "target_column": "target"})
+
+    assert loads == 1
+    assert result["dataset_metadata"]["fingerprint"] == sha256(original).hexdigest()
+    assert result["profiling_result"]["rows"] == 2
+    assert "ml_risk" in result["completed_agents"]
+    assert result["status"] == "report_complete"
+    assert "dataset_frame" not in result

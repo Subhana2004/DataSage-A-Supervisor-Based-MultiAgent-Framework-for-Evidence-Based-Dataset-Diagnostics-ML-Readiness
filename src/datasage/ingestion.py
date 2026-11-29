@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
@@ -23,26 +24,27 @@ def load_dataset(path: str | Path) -> tuple[pd.DataFrame, DatasetMetadata]:
     if source.stat().st_size > MAX_BYTES:
         raise ValueError("Dataset exceeds the 50 MiB ingestion limit")
 
+    # Parse and hash the same bytes, even if the path changes during analysis.
+    with source.open("rb") as handle:
+        snapshot = handle.read(MAX_BYTES + 1)
+    if len(snapshot) > MAX_BYTES:
+        raise ValueError("Dataset exceeds the 50 MiB ingestion limit")
+
     suffix = source.suffix.lower()
-    if suffix == ".csv":
-        frame = pd.read_csv(source, nrows=MAX_ROWS + 1)
-    elif suffix == ".xlsx":
-        frame = pd.read_excel(source, nrows=MAX_ROWS + 1)
-    else:
-        frame = pd.read_parquet(source)
+    with BytesIO(snapshot) as data:
+        if suffix == ".csv":
+            frame = pd.read_csv(data, nrows=MAX_ROWS + 1)
+        elif suffix == ".xlsx":
+            frame = pd.read_excel(data, nrows=MAX_ROWS + 1)
+        else:
+            frame = pd.read_parquet(data)
     if len(frame) > MAX_ROWS or len(frame.columns) > MAX_COLUMNS:
         raise ValueError("Dataset exceeds row or column limits")
-
-    # Hash the input bytes rather than a potentially lossy dataframe serialization.
-    digest = sha256()
-    with source.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
 
     metadata = DatasetMetadata(
         rows=len(frame),
         columns=len(frame.columns),
         schema={str(name): str(dtype) for name, dtype in frame.dtypes.items()},
-        fingerprint=digest.hexdigest(),
+        fingerprint=sha256(snapshot).hexdigest(),
     )
     return frame, metadata
