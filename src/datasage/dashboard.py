@@ -156,7 +156,7 @@ def main() -> None:
         raw, filename = uploaded.getvalue(), uploaded.name
         using_sample = False
     elif st.session_state.get("ds_demo_active") == "sensor":
-        raw, filename = sensor_sample(), "synthetic_temperature.csv"
+        raw, filename = sensor_sample(multiple=True), "synthetic_temperature.csv"
         using_sample = True
     elif st.session_state.get("ds_demo_active"):
         raw, filename = make_sample_csv(), "datasage_synthetic_customers.csv"

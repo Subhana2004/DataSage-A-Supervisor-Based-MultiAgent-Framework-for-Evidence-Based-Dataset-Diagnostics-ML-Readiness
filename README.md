@@ -33,3 +33,7 @@ In Studio, choose **Explore sensor sample → Compare disruptions** to see how
 random loss, outages, late readings and reduced sampling affect next-reading
 forecasts. Ordinary diagnostics remain available for every dataset.
 See the [experiment guide and reproducible UCI study](docs/sensor-reliability.md).
+
+Compare up to six devices or measurement columns, select one of three forecasting
+models, or enable **Research mode** at 20% loss to examine uncertainty.
+[Research report, experiment data and reproduction steps](research/README.md).

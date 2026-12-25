@@ -16,10 +16,15 @@ def test_sensor_panel_in_public_demo(monkeypatch):
         assert not app.exception
 
     click("Explore sensor sample")
+    next(box for box in app.checkbox if "Research mode" in box.label).check().run()
     click("Compare disruptions")
+    assert any("sign test" in x.value for x in app.caption)
     assert any(table.value.shape[0] == 16 for table in app.dataframe)
     app.select_slider[0].set_value(30).run()
     assert not any(table.value.shape[0] == 16 for table in app.dataframe)
+    next(box for box in app.checkbox if box.label == "Compare devices").check().run()
+    click("Compare streams")
+    assert any(table.value.shape[0] == 8 for table in app.dataframe)
     click("Explore sample dataset")
     assert not any(b.label == "Compare disruptions" for b in app.button)
     click("Run DataSage analysis")

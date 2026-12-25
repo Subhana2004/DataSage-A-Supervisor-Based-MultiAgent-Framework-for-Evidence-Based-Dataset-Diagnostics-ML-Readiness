@@ -33,7 +33,7 @@ alone cannot establish packet loss, deliberate downsampling or any other cause.
   three-lag linear autoregression or the average outcome of the five closest
   three-reading histories in training. Linear predictions are clipped to the training
   range. Future observations are never used to fill earlier gaps.
-- Forecast the next reading with the same training-only autoregression for all methods.
+- Forecast the next reading with the same selected model for all methods.
   Choose the method with lowest validation forecast RMSE for each scenario.
   Ties follow display order. Evaluate on separate later data using independent masks.
   The clean baseline uses all available inputs. Lower RMSE and MAE are better.
@@ -76,3 +76,22 @@ than randomly placed losses at the same count. This comparison keeps the
 recovery method fixed. The validation-selected methods differed: autoregression
 for random loss and the last reading for the outage. Other sensors, seasons and
 loss patterns may produce different results.
+
+## Multiple devices and model choices
+
+The sample includes two devices. Select **Compare devices** for long tables or
+**Compare measurement columns** with Single stream for wide tables. Choose two
+to six streams. Pairwise counts cover only aligned grids on the common time span.
+Runs are evaluated per stream, not pooled across devices. Scores may have different
+units and cover different periods. Preserve the alias mapping separately. A stream
+too short for benchmarking still contributes to the gap profile.
+
+Choose linear AR (default), persistence (latest available or recovered reading),
+or quadratic ridge (three standardised lags and their squares, centred, unit L2
+penalty, clipped to the training range). Recovery is independent of forecast model.
+At 20% in single-stream mode, **Research mode** runs 30 trials and shows a paired
+bootstrap interval and sign test conditional on that stream. All other dashboard
+runs use five trials. Offline linear interpolation uses future observations only
+for a separate recovery MAE. It never enters selection or prediction.
+
+See [the multi-dataset study](../research/README.md) for the reproducible evaluation.
