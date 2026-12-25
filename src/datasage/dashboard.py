@@ -16,6 +16,7 @@ from datasage.explanations import explain_finding, overall_summary
 from datasage.history_store import save_investigation, list_investigations
 from datasage.llm_explanations import explain_with_llm
 from datasage.reporting import render_html
+from datasage.sensor_panel import render_sensor_panel, sensor_sample
 from datasage.workflow import build_workflow
 
 # Public deployments must not persist visitors' reports on a shared host.
@@ -127,10 +128,13 @@ def main() -> None:
             help="Public demo accepts non-sensitive CSV files up to 2 MiB." if PUBLIC_DEMO
                  else "Local version accepts CSV, Excel, or Parquet files up to 50 MiB.",
         )
-        demo_col, _ = st.columns([1, 1])
+        demo_col, sensor_col = st.columns([1, 1])
         with demo_col:
             if st.button("✦  Explore sample dataset", use_container_width=True):
-                st.session_state["ds_demo_active"] = True
+                st.session_state["ds_demo_active"] = "customer"
+        with sensor_col:
+            if st.button("Explore sensor sample", use_container_width=True):
+                st.session_state["ds_demo_active"] = "sensor"
     with right:
         _heading(st, "QUICK TOUR", "From raw data to clarity",
                  "A practical workflow, without black-box conclusions.")
@@ -151,6 +155,9 @@ def main() -> None:
     if uploaded is not None:
         raw, filename = uploaded.getvalue(), uploaded.name
         using_sample = False
+    elif st.session_state.get("ds_demo_active") == "sensor":
+        raw, filename = sensor_sample(), "synthetic_temperature.csv"
+        using_sample = True
     elif st.session_state.get("ds_demo_active"):
         raw, filename = make_sample_csv(), "datasage_synthetic_customers.csv"
         using_sample = True
@@ -160,7 +167,7 @@ def main() -> None:
         return
 
     if using_sample:
-        st.success("Synthetic customer dataset loaded. These records are artificial and for demonstration only.")
+        st.success("Synthetic dataset loaded. These records are artificial and for demonstration only.")
         if st.button("Clear sample"):
             st.session_state["ds_demo_active"] = False
             st.session_state.pop("datasage_report", None)
@@ -199,6 +206,8 @@ def main() -> None:
     with st.expander("▤  Preview first 15 rows and column types", expanded=True):
         st.dataframe(preview.head(15), use_container_width=True, hide_index=True)
         st.caption("Source: " + filename + "  ·  Read-only preview")
+
+    render_sensor_panel(st, preview, metadata.fingerprint)
 
     _heading(st, "03 / CONFIGURATION", "Tell us what to investigate",
              "Target selection adds conservative model-risk checks.")
